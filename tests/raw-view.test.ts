@@ -61,6 +61,19 @@ async function verifySelection(page: Page, source: string, nativeCopy: boolean):
     }, { once: true });
   });
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
+  const shiftAPrevented = await code.evaluate((element, isMac) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "A",
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true
+    });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, process.platform === "darwin");
+  assert.equal(shiftAPrevented, false, "Cmd/Ctrl+Shift+A must not hijack browser tab search.");
   const startedAt = performance.now();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.press(`${modifier}+c`);

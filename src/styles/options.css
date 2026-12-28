@@ -9,6 +9,7 @@
   color-scheme: light;
   --options-bg: #f4f4f0;
   --options-surface: #ffffff;
+  --options-preview-bg: #fbfbf8;
   --options-border: #deded6;
   --options-text: #272822;
   --options-muted: #6f7068;
@@ -21,6 +22,7 @@
   color-scheme: dark;
   --options-bg: #1e1f1c;
   --options-surface: #272822;
+  --options-preview-bg: #1e1f1c;
   --options-border: #49483e;
   --options-text: #f8f8f2;
   --options-muted: #a9a99d;
@@ -111,6 +113,11 @@ body {
   width: 17px;
 }
 
+.theme-option input:focus-visible {
+  outline: 2px solid var(--options-accent);
+  outline-offset: 2px;
+}
+
 .theme-option-content strong,
 .theme-option-content small {
   @apply block;
@@ -128,15 +135,15 @@ body {
 
 .theme-preview {
   @apply overflow-hidden;
-  background: #272822;
-  border: 1px solid #49483e;
+  background: var(--options-preview-bg);
+  border: 1px solid var(--options-border);
   border-radius: 12px;
   margin-top: 24px;
 }
 
 .preview-label {
-  border-bottom: 1px solid #49483e;
-  color: #a9a99d;
+  border-bottom: 1px solid var(--options-border);
+  color: var(--options-muted);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -145,32 +152,10 @@ body {
 }
 
 .theme-preview pre {
-  color: #f8f8f2;
+  color: var(--jf-text);
   font: 12px/1.7 var(--jf-font-mono);
   margin: 0;
   padding: 16px;
-}
-
-.theme-preview .jf-key {
-  color: #f92672;
-}
-
-.theme-preview .jf-string {
-  color: #e6db74;
-}
-
-.theme-preview .jf-number {
-  color: #fd971f;
-}
-
-.theme-preview .jf-boolean {
-  color: #66d9ef;
-}
-
-.theme-preview .jf-bracket,
-.theme-preview .jf-colon,
-.theme-preview .jf-punctuation {
-  color: #f8f8f2;
 }
 
 @media (max-width: 560px) {

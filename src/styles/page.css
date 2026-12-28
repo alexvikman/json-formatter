@@ -86,10 +86,14 @@ html.jf-page-active body {
   padding: 0 10px;
 }
 
-.jf-page-mode-button:hover,
+.jf-page-mode-button:hover {
+  color: var(--page-accent);
+}
+
 .jf-page-mode-button:focus-visible {
   color: var(--page-accent);
-  outline: none;
+  outline: 2px solid var(--page-accent);
+  outline-offset: 2px;
 }
 
 .jf-page-mode-button.is-active {
@@ -112,11 +116,16 @@ html.jf-page-active body {
   padding: 0 11px;
 }
 
-.jf-page-button:hover,
+.jf-page-button:hover {
+  background: rgba(249, 38, 114, 0.08);
+  color: var(--page-accent);
+}
+
 .jf-page-button:focus-visible {
   background: rgba(249, 38, 114, 0.08);
   color: var(--page-accent);
-  outline: none;
+  outline: 2px solid var(--page-accent);
+  outline-offset: 2px;
 }
 
 .jf-page-primary-button {
@@ -127,10 +136,16 @@ html.jf-page-active body {
   padding-inline: 15px;
 }
 
-.jf-page-primary-button:hover,
+.jf-page-primary-button:hover {
+  background: var(--page-accent-hover);
+  color: #fff;
+}
+
 .jf-page-primary-button:focus-visible {
   background: var(--page-accent-hover);
   color: #fff;
+  outline: 2px solid var(--page-accent);
+  outline-offset: 2px;
 }
 
 .jf-page-status {
@@ -144,8 +159,7 @@ html.jf-page-active body {
   padding: 12px 0 24px;
 }
 
-.jf-page-content > .jf-tree,
-.jf-page-content > .jf-page-raw {
+.jf-page-content > .jf-tree {
   min-width: 100%;
   width: max-content;
 }
@@ -154,11 +168,9 @@ html.jf-page-active body {
   color: var(--jf-text);
   font: 13px/1.65 var(--jf-font-mono);
   margin: 0;
+  padding: 0 clamp(16px, 2.5vw, 36px);
   tab-size: 2;
   white-space: pre;
-}
-
-.jf-page-content > .jf-page-raw {
   width: 100%;
   min-width: 0;
 }
@@ -196,6 +208,11 @@ html[data-jf-theme="dark"] .jf-page-app {
 
 @media (max-width: 650px) {
   .jf-page-status {
-    display: none;
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
   }
 }

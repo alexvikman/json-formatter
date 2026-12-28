@@ -296,13 +296,38 @@ async function run() {
     }
 
     await page.locator("#edit-button").click();
-    await page.locator("#json-input").fill('{"broken": }');
+    await page.locator("#json-input").fill('{\n  "a": 1\n  "b": 2\n}');
     await page.locator("#format-button").click();
     assert.equal(await page.locator("#parse-error").isVisible(), true);
+    const errorMessage = await page.locator("#parse-error").textContent();
+    assert.equal((errorMessage.match(/line \d+/gi) || []).length, 1,
+      "Parse errors must not duplicate line and column details.");
+
+    // Cmd/Ctrl+A in Tree view selects only the JSON tree, not the toolbar.
+    await page.locator("#json-input").fill(rawSample);
+    await page.locator("#format-button").click();
+    await page.evaluate(() => {
+      delete window.__copiedText;
+      document.addEventListener("copy", (event) => {
+        window.__copiedText = event.clipboardData?.getData("text/plain");
+        event.preventDefault();
+      }, { once: true });
+    });
+    const shortcutModifier = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${shortcutModifier}+a`);
+    await page.keyboard.press(`${shortcutModifier}+c`);
+    await page.waitForFunction(() => typeof window.__copiedText === "string");
+    assert.equal(
+      await page.evaluate(() => window.__copiedText),
+      JSON.stringify(JSON.parse(sample), null, 2),
+      "Cmd/Ctrl+A in Tree view must copy only formatted JSON."
+    );
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
     const optionsPage = await browser.newPage();
     await optionsPage.addInitScript(() => {
       let storedTheme = "system";
+      let failNextSet = false;
       type StorageListener = (
         changes: Record<string, { oldValue: string; newValue: string }>,
         areaName: string
@@ -314,6 +339,21 @@ async function run() {
             callback({ ...defaults, theme: storedTheme });
           },
           set(values, callback) {
+            if (failNextSet) {
+              failNextSet = false;
+              Object.defineProperty(globalThis.chrome, "runtime", {
+                configurable: true,
+                value: { lastError: { message: "Quota exceeded" } }
+              });
+              if (callback) {
+                callback();
+              }
+              Object.defineProperty(globalThis.chrome, "runtime", {
+                configurable: true,
+                value: {}
+              });
+              return;
+            }
             const oldValue = storedTheme;
             storedTheme = values.theme;
             listeners.forEach((listener) => listener({
@@ -338,12 +378,33 @@ async function run() {
         value: storage
       });
       globalThis.__getStoredTheme = () => storedTheme;
+      globalThis.__emitExternalTheme = (nextTheme) => {
+        const oldValue = storedTheme;
+        storedTheme = nextTheme;
+        listeners.forEach((listener) => listener({
+          theme: { oldValue, newValue: storedTheme }
+        }, "sync"));
+      };
+      globalThis.__failNextThemeSave = () => {
+        failNextSet = true;
+      };
     });
     await optionsPage.goto(pathToFileURL(path.join(extensionRoot, "options.html")).href);
     assert.equal(await optionsPage.locator('input[value="system"]').isChecked(), true);
     await optionsPage.locator('input[value="dark"]').check();
     assert.equal(await optionsPage.locator("html").getAttribute("data-jf-theme"), "dark");
     assert.equal(await optionsPage.evaluate(() => window.__getStoredTheme()), "dark");
+    await optionsPage.evaluate(() => (window as any).__emitExternalTheme("light"));
+    assert.equal(await optionsPage.locator('input[value="light"]').isChecked(), true,
+      "External theme sync changes must update the checked Settings radio button.");
+    assert.equal(await optionsPage.locator("html").getAttribute("data-jf-theme"), "light");
+    await optionsPage.evaluate(() => (window as any).__failNextThemeSave());
+    await optionsPage.locator('input[value="dark"]').click();
+    await optionsPage.waitForFunction(() => document.querySelector("#settings-status")?.textContent === "Could not save theme");
+    assert.equal(await optionsPage.locator('input[value="light"]').isChecked(), true,
+      "Failed theme saves must revert the radio button.");
+    assert.equal(await optionsPage.locator("html").getAttribute("data-jf-theme"), "light",
+      "Failed theme saves must revert the applied theme.");
     await optionsPage.locator('input[value="light"]').check();
     assert.equal(await optionsPage.locator("html").getAttribute("data-jf-theme"), "light");
     assert.equal(await optionsPage.evaluate(() => window.__getStoredTheme()), "light");
@@ -411,6 +472,23 @@ async function run() {
         "Copying must still work on a page that denies the Clipboard API."
       );
       assert.equal(await responsePage.locator(".jf-page-status").textContent(), "Raw JSON copied");
+
+      // Injected <style> tags in document.body must not corrupt JSON response extraction.
+      const styledResponsePage = await browser.newPage();
+      await styledResponsePage.goto(`http://127.0.0.1:${address.port}/data`);
+      await styledResponsePage.evaluate(() => {
+        const style = document.createElement("style");
+        style.textContent = "body { color: red; }";
+        document.body.appendChild(style);
+      });
+      await styledResponsePage.addStyleTag({ path: path.join(extensionRoot, "styles", "page.css") });
+      await styledResponsePage.addScriptTag({ path: path.join(extensionRoot, "scripts", "theme.js") });
+      await styledResponsePage.addScriptTag({ path: path.join(extensionRoot, "scripts", "json-renderer.js") });
+      await styledResponsePage.addScriptTag({ path: path.join(extensionRoot, "scripts", "page-formatter.js") });
+      assert.equal(await styledResponsePage.locator(".jf-page-app").count(), 1,
+        "A <style> element inside document.body must not prevent formatting the <pre> JSON body.");
+      await styledResponsePage.close();
+
       await responsePage.close();
     } finally {
       await new Promise<void>((resolve, reject) => {

@@ -31,7 +31,11 @@
 
   function parseErrorDetails(error: unknown, source: string): string {
     const message = error instanceof Error ? error.message : "Invalid JSON";
-    const positionMatch = message.match(/(?:position|at position)\s+(\d+)/i);
+    if (/\(\s*line\s+\d+\s+column\s+\d+\s*\)/i.test(message)) {
+      return `Invalid JSON: ${message}`;
+    }
+
+    const positionMatch = message.match(/\bposition\s+(\d+)/i);
     if (!positionMatch) {
       return `Invalid JSON: ${message}`;
     }
@@ -66,37 +70,12 @@
     }
   }
 
-  async function copyText(text: string): Promise<void> {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch (_error) {
-        // The Clipboard API can be denied, for example by a page's
-        // Permissions-Policy. Copying a selection still works after a click.
-      }
-    }
-
-    const textArea = document.createElement("textarea");
-    textArea.value = text;
-    textArea.setAttribute("readonly", "");
-    textArea.style.position = "fixed";
-    textArea.style.opacity = "0";
-    document.body.appendChild(textArea);
-    textArea.select();
-    const copied = document.execCommand("copy");
-    textArea.remove();
-    if (!copied) {
-      throw new Error("Copy failed");
-    }
-  }
-
   async function copyCurrentJson(): Promise<void> {
     const text = viewMode === "raw"
       ? (compactJson ??= JSON.stringify(parsedValue))
       : JSON.stringify(parsedValue, null, 2);
     try {
-      await copyText(text);
+      await rendererApi.copyText(text);
       setCopyStatus(viewMode === "raw" ? "Raw JSON copied" : "Formatted JSON copied");
     } catch (_error) {
       setCopyStatus("Could not copy");
@@ -121,7 +100,7 @@
     setCopyStatus("");
   }
 
-  function showResult(): void {
+  function showResult(preParsed?: JsonValue): void {
     const source = input.value;
     if (!source.trim()) {
       showError("Paste JSON first.");
@@ -129,17 +108,33 @@
       return;
     }
 
+    let nextValue: JsonValue;
+    if (preParsed !== undefined) {
+      nextValue = preParsed;
+    } else {
+      try {
+        nextValue = rendererApi.parse(source);
+      } catch (error) {
+        showError(parseErrorDetails(error, source));
+        input.focus();
+        return;
+      }
+    }
+
+    let nextTree: JsonTree;
     try {
-      parsedValue = rendererApi.parse(source);
+      nextTree = rendererApi.render(nextValue);
     } catch (error) {
-      showError(parseErrorDetails(error, source));
+      const message = error instanceof Error ? error.message : "Could not render JSON.";
+      showError(`Could not render JSON: ${message}`);
       input.focus();
       return;
     }
 
     clearError();
+    parsedValue = nextValue;
     compactJson = undefined;
-    activeTree = rendererApi.render(parsedValue);
+    activeTree = nextTree;
     resultContainer.replaceChildren(activeTree.element);
     rawResultContainer.replaceChildren();
     resultMeta.textContent = `${rendererApi.describeRoot(parsedValue)} · ${rendererApi.formatBytes(source)}`;
@@ -156,7 +151,7 @@
     input.focus();
   }
 
-  formatButton.addEventListener("click", showResult);
+  formatButton.addEventListener("click", () => showResult());
   settingsButton.addEventListener("click", () => {
     const runtime = window.chrome && window.chrome.runtime;
     if (runtime && typeof runtime.openOptionsPage === "function") {
@@ -185,20 +180,20 @@
 
   input.addEventListener("input", clearError);
   input.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === "Enter") {
       event.preventDefault();
       showResult();
     }
   });
   input.addEventListener("paste", () => {
     window.setTimeout(() => {
-      const source = input.value.trim();
-      if (!source) {
+      const source = input.value;
+      if (!source.trim()) {
         return;
       }
       try {
-        JSON.parse(source);
-        showResult();
+        const parsed = rendererApi.parse(source);
+        showResult(parsed);
       } catch (_error) {
         // Let the user finish editing or press Format JSON for a precise error location.
       }
@@ -206,8 +201,27 @@
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !resultView.hidden) {
+    if (resultView.hidden) {
+      return;
+    }
+    if (event.key === "Escape") {
       showEditor();
+      return;
+    }
+    if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+      const target = viewMode === "raw"
+        ? rawResultContainer.firstElementChild
+        : activeTree?.element;
+      if (target instanceof HTMLElement) {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        target.focus({ preventScroll: true });
+        event.preventDefault();
+      }
     }
   });
 

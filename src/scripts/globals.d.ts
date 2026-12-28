@@ -8,6 +8,10 @@ type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
 type ThemePreference = "system" | "light" | "dark";
 type ResolvedTheme = "light" | "dark";
 
+interface ThemeConnectionOptions {
+  onPreferenceChange?: (preference: ThemePreference) => void;
+}
+
 interface ThemeConnection {
   ready: Promise<ThemePreference>;
   apply(preference: ThemePreference): void;
@@ -15,7 +19,7 @@ interface ThemeConnection {
 }
 
 interface JsonFormatterThemeApi {
-  connect(element: HTMLElement): ThemeConnection;
+  connect(element: HTMLElement, options?: ThemeConnectionOptions): ThemeConnection;
   getPreference(): Promise<ThemePreference>;
   setPreference(preference: ThemePreference): Promise<ThemePreference>;
   resolveTheme(preference: ThemePreference): ResolvedTheme;
@@ -31,6 +35,7 @@ interface JsonFormatterRendererApi {
   parse(source: string): JsonValue;
   render(value: JsonValue, options?: { expandedDepth?: number }): JsonTree;
   renderRaw(source: string): HTMLElement;
+  copyText(text: string): Promise<void>;
   describeRoot(value: JsonValue): string;
   formatBytes(source: string | number): string;
 }

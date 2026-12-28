@@ -9,8 +9,9 @@ const configFiles = [
 const typescriptCli = path.join(projectRoot, "node_modules", "typescript", "bin", "tsc");
 
 export function findNodeExecutable(): string {
+  const npmNode = process.env.npm_node_execpath;
   const executable = process.env.JF_NODE_EXECUTABLE ??
-    process.env.npm_node_execpath ??
+    (npmNode && /^node(?:\.exe)?$/i.test(path.basename(npmNode)) ? npmNode : null) ??
     Bun.which("node");
   if (!executable) {
     throw new Error("Node.js is required to run TypeScript and Tailwind CSS.");

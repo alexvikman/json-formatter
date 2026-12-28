@@ -70,25 +70,27 @@
 }
 
 .jf-toggle {
-  height: 18px;
-  margin-right: 1px;
-  width: 18px;
-}
-
-.jf-toggle {
   @apply inline-flex cursor-pointer items-center justify-center bg-transparent p-0;
   appearance: none;
   border: 0;
   border-radius: 4px;
   color: var(--jf-muted);
+  height: 18px;
+  margin-right: 1px;
   vertical-align: -4px;
+  width: 18px;
 }
 
-.jf-toggle:hover,
+.jf-toggle:hover {
+  background: var(--jf-guide);
+  color: var(--jf-text);
+}
+
 .jf-toggle:focus-visible {
   background: var(--jf-guide);
   color: var(--jf-text);
-  outline: none;
+  outline: 2px solid var(--jf-key);
+  outline-offset: 1px;
 }
 
 .jf-toggle::after {

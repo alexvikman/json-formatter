@@ -85,6 +85,8 @@
 
   // Bound URL parsing and repeated href attributes when Raw splits a long token.
   const maxLinkLength = 16_384;
+  // Keep DOM nesting bounded so pathological JSON cannot overflow browser layout.
+  const maxAutoExpandDepth = 128;
 
   interface ContainerState {
     value: JsonValue[] | JsonObject;
@@ -109,6 +111,48 @@
     isLast: boolean;
     keys: Array<string | null>;
     classes: string[];
+  }
+
+  interface BuildFrame {
+    state: ContainerState;
+    entries: ContainerEntry[];
+    index: number;
+    siblings: ContainerState[];
+    chunk: HTMLDivElement | null;
+    chunkRowsBefore: number;
+  }
+
+  async function copyText(text: string): Promise<void> {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (_error) {
+        // The Clipboard API can be denied, for example by a page's
+        // Permissions-Policy. Copying a selection still works after a click.
+      }
+    }
+
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const textArea = document.createElement("textarea");
+    textArea.value = text;
+    textArea.setAttribute("readonly", "");
+    textArea.style.position = "fixed";
+    textArea.style.top = "0";
+    textArea.style.left = "0";
+    textArea.style.opacity = "0";
+    document.body.appendChild(textArea);
+    try {
+      textArea.focus({ preventScroll: true });
+      textArea.select();
+      const copied = document.execCommand("copy");
+      if (!copied) {
+        throw new Error("Copy failed");
+      }
+    } finally {
+      textArea.remove();
+      activeElement?.focus({ preventScroll: true });
+    }
   }
 
   function createElement<K extends keyof HTMLElementTagNameMap>(
@@ -360,7 +404,8 @@
     code.addEventListener("click", preventSelectionNavigation);
     code.addEventListener("pointerdown", () => code.focus({ preventScroll: true }));
     code.addEventListener("keydown", (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey &&
+          event.key.toLowerCase() === "a") {
         const range = document.createRange();
         range.selectNodeContents(code);
         const selection = globalScope.getSelection();
@@ -404,9 +449,10 @@
 
     constructor(value: JsonValue, options?: { expandedDepth?: number }) {
       this.value = value;
-      this.options = Object.assign({ expandedDepth: Number.POSITIVE_INFINITY }, options || {});
+      this.options = Object.assign({ expandedDepth: maxAutoExpandDepth }, options || {});
       this.containerStates = [];
       this.element = createElement("div", "jf-tree");
+      this.element.tabIndex = -1;
       this.element.setAttribute("role", "tree");
       this.element.setAttribute("aria-label", "Formatted JSON");
       this.containerTemplate = this.createContainerTemplate();
@@ -414,6 +460,22 @@
       const rootNode = this.createNode(value, null, 0, true);
       this.element.appendChild(rootNode);
       this.updateChunkWidths();
+      this.element.addEventListener("pointerdown", (event) => {
+        if (event.target instanceof Element && !event.target.closest("button, a")) {
+          this.element.focus({ preventScroll: true });
+        }
+      });
+      this.element.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey &&
+            event.key.toLowerCase() === "a") {
+          const range = document.createRange();
+          range.selectNodeContents(this.element);
+          const selection = globalScope.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          event.preventDefault();
+        }
+      });
       this.element.addEventListener("copy", (event) => this.copySelection(event));
       this.element.addEventListener("click", (event) => {
         preventSelectionNavigation(event);
@@ -520,9 +582,17 @@
       }
 
       const range = selection.getRangeAt(0);
+      const ancestor = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? range.commonAncestorContainer as Element
+        : range.commonAncestorContainer.parentElement;
+      const singleLine = ancestor?.closest<HTMLElement>(".jf-line");
+      const candidateLines = singleLine && this.element.contains(singleLine)
+        ? [singleLine]
+        : (ancestor && this.element.contains(ancestor) ? ancestor : this.element)
+            .querySelectorAll<HTMLElement>(".jf-line");
       const selectedLines: Array<{ depth: number; text: string }> = [];
-      for (const line of this.element.querySelectorAll<HTMLElement>(".jf-line")) {
-        if (!this.isVisibleLine(line) || !range.intersectsNode(line)) {
+      for (const line of candidateLines) {
+        if (!range.intersectsNode(line) || !this.isVisibleLine(line)) {
           continue;
         }
         const metadata = this.lineMetadata(line);
@@ -590,13 +660,13 @@
 
     createNode(
       value: JsonValue, key: string | null, depth: number, isLast: boolean,
-      siblings: ContainerState[] = []
+      siblings: ContainerState[] = [], pendingFrames?: BuildFrame[]
     ): HTMLDivElement {
       if (!isContainer(value)) {
         return this.createPrimitiveNode(value, key, depth, isLast);
       }
 
-      return this.createContainerNode(value, key, depth, isLast, siblings);
+      return this.createContainerNode(value, key, depth, isLast, siblings, pendingFrames);
     }
 
     createPrimitiveNode(
@@ -672,7 +742,8 @@
       key: string | null,
       depth: number,
       isLast: boolean,
-      siblings: ContainerState[]
+      siblings: ContainerState[],
+      pendingFrames?: BuildFrame[]
     ): HTMLDivElement {
       const entries = containerEntries(value);
       if (entries.length === 0) {
@@ -764,6 +835,15 @@
             child = child.nextElementSibling as HTMLDivElement;
           });
           state.childrenBuilt = true;
+        } else if (pendingFrames) {
+          pendingFrames.push({
+            state,
+            entries,
+            index: 0,
+            siblings: [],
+            chunk: null,
+            chunkRowsBefore: 0
+          });
         } else {
           this.buildChildren(state, entries);
         }
@@ -795,34 +875,54 @@
       if (state.childrenBuilt) {
         return;
       }
-      entries ??= containerEntries(state.value);
 
-      let chunk: HTMLDivElement | null = null;
-      let chunkRows = 0;
-      const siblings: ContainerState[] = [];
-      entries.forEach((entry, index) => {
-        if (entries.length >= 64 && index % 64 === 0) {
-          chunk = createElement("div", "jf-render-chunk");
-          chunk.setAttribute("role", "presentation");
-          this.chunks.push(chunk);
-          state.children.appendChild(chunk);
-          chunkRows = 0;
+      const stack: BuildFrame[] = [{
+        state,
+        entries: entries ?? containerEntries(state.value),
+        index: 0,
+        siblings: [],
+        chunk: null,
+        chunkRowsBefore: 0
+      }];
+
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        if (frame.index >= frame.entries.length) {
+          if (frame.chunk) {
+            frame.chunk.style.containIntrinsicBlockSize =
+              `${(this.createdRows - frame.chunkRowsBefore) * 22}px`;
+          }
+          frame.state.childrenBuilt = true;
+          stack.pop();
+          continue;
         }
-        const rowsBefore = this.createdRows;
+
+        const index = frame.index;
+        frame.index += 1;
+        const entry = frame.entries[index];
+
+        if (frame.entries.length >= 64 && index % 64 === 0) {
+          if (frame.chunk) {
+            frame.chunk.style.containIntrinsicBlockSize =
+              `${(this.createdRows - frame.chunkRowsBefore) * 22}px`;
+          }
+          frame.chunk = createElement("div", "jf-render-chunk");
+          frame.chunk.setAttribute("role", "presentation");
+          this.chunks.push(frame.chunk);
+          frame.state.children.appendChild(frame.chunk);
+          frame.chunkRowsBefore = this.createdRows;
+        }
+
         const child = this.createNode(
           entry.value,
           entry.key,
-          state.depth + 1,
-          index === entries.length - 1,
-          siblings
+          frame.state.depth + 1,
+          index === frame.entries.length - 1,
+          frame.siblings,
+          stack
         );
-        (chunk ?? state.children).appendChild(child);
-        chunkRows += this.createdRows - rowsBefore;
-        if (chunk && (index % 64 === 63 || index === entries.length - 1)) {
-          chunk.style.containIntrinsicBlockSize = `${chunkRows * 22}px`;
-        }
-      });
-      state.childrenBuilt = true;
+        (frame.chunk ?? frame.state.children).appendChild(child);
+      }
     }
 
     setExpanded(state: ContainerState, expanded: boolean): void {
@@ -851,12 +951,18 @@
       for (let index = this.containerStates.length - 1; index >= 0; index -= 1) {
         this.setExpanded(this.containerStates[index], false);
       }
+      for (const chunk of this.chunks) {
+        this.updateChunkHeight(chunk);
+      }
     }
 
     expandAll(): void {
       let index = 0;
       while (index < this.containerStates.length) {
-        this.setExpanded(this.containerStates[index], true);
+        const state = this.containerStates[index];
+        if (state.depth < maxAutoExpandDepth) {
+          this.setExpanded(state, true);
+        }
         index += 1;
       }
       for (const chunk of this.chunks) {
@@ -872,6 +978,7 @@
       return new JsonTreeRenderer(value, options);
     },
     renderRaw,
+    copyText,
     describeRoot,
     formatBytes
   });

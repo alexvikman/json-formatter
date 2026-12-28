@@ -183,10 +183,14 @@ kbd {
   padding: 0 18px;
 }
 
-.primary-button:hover,
+.primary-button:hover {
+  background: var(--formatter-accent-hover);
+}
+
 .primary-button:focus-visible {
   background: var(--formatter-accent-hover);
-  outline: none;
+  outline: 2px solid var(--formatter-accent);
+  outline-offset: 2px;
 }
 
 .primary-button.compact {
@@ -205,12 +209,17 @@ kbd {
 }
 
 .text-button:hover,
+.icon-text-button:hover {
+  background: rgba(249, 38, 114, 0.08);
+  color: var(--formatter-accent);
+}
+
 .text-button:focus-visible,
-.icon-text-button:hover,
 .icon-text-button:focus-visible {
   background: rgba(249, 38, 114, 0.08);
   color: var(--formatter-accent);
-  outline: none;
+  outline: 2px solid var(--formatter-accent);
+  outline-offset: 2px;
 }
 
 .result-view {
@@ -266,10 +275,14 @@ kbd {
   padding: 0 12px;
 }
 
-.view-mode-button:hover,
+.view-mode-button:hover {
+  color: var(--formatter-accent);
+}
+
 .view-mode-button:focus-visible {
   color: var(--formatter-accent);
-  outline: none;
+  outline: 2px solid var(--formatter-accent);
+  outline-offset: 2px;
 }
 
 .view-mode-button.is-active {

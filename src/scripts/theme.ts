@@ -45,6 +45,13 @@
     return new Promise((resolve) => {
       try {
         storageArea.get({ [STORAGE_KEY]: DEFAULT_PREFERENCE }, (result: Record<string, unknown>) => {
+          const runtimeError = globalScope.chrome &&
+            globalScope.chrome.runtime &&
+            globalScope.chrome.runtime.lastError;
+          if (runtimeError) {
+            resolve(DEFAULT_PREFERENCE);
+            return;
+          }
           resolve(normalizePreference(result && result[STORAGE_KEY]));
         });
       } catch (_error) {
@@ -78,13 +85,20 @@
     });
   }
 
-  function connect(element: HTMLElement): ThemeConnection {
+  function connect(
+    element: HTMLElement,
+    options?: ThemeConnectionOptions
+  ): ThemeConnection {
     let preference: ThemePreference = DEFAULT_PREFERENCE;
+    let overridden = false;
+    let disconnected = false;
     applyPreference(element, preference);
 
     const ready = getPreference().then((storedPreference) => {
-      preference = storedPreference;
-      applyPreference(element, preference);
+      if (!overridden && !disconnected) {
+        preference = storedPreference;
+        applyPreference(element, preference);
+      }
       return preference;
     });
 
@@ -101,8 +115,10 @@
       if (areaName !== "sync" || !changes[STORAGE_KEY]) {
         return;
       }
+      overridden = true;
       preference = normalizePreference(changes[STORAGE_KEY]?.newValue);
       applyPreference(element, preference);
+      options?.onPreferenceChange?.(preference);
     };
 
     if (mediaQuery) {
@@ -123,10 +139,12 @@
     return {
       ready,
       apply(nextPreference) {
+        overridden = true;
         preference = normalizePreference(nextPreference);
         applyPreference(element, preference);
       },
       disconnect() {
+        disconnected = true;
         if (mediaQuery) {
           if (typeof mediaQuery.removeEventListener === "function") {
             mediaQuery.removeEventListener("change", handleSystemChange);

@@ -18,19 +18,32 @@
       return null;
     }
 
+    const visibleChildren = Array.from(document.body.children).filter((element) => {
+      return element.tagName !== "SCRIPT" && element.tagName !== "STYLE";
+    });
+    const preChildren = visibleChildren.filter((element) => element.tagName === "PRE");
+
     if (isPlainText) {
-      const visibleChildren = Array.from(document.body.children).filter((element) => {
-        return element.tagName !== "SCRIPT" && element.tagName !== "STYLE";
-      });
       const isRawDocument = visibleChildren.length === 0 ||
-        (visibleChildren.length === 1 && visibleChildren[0].tagName === "PRE");
+        (visibleChildren.length === 1 && preChildren.length === 1);
 
       if (!isRawDocument) {
         return null;
       }
     }
 
-    const rawText = document.body.textContent;
+    let rawText: string;
+    if (preChildren.length === 1) {
+      rawText = preChildren[0].textContent;
+    } else if (visibleChildren.length === 0) {
+      rawText = Array.from(document.body.childNodes)
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.nodeValue ?? "")
+        .join("");
+    } else {
+      rawText = document.body.textContent;
+    }
+
     const trimmedText = rawText.trim();
     if (!trimmedText) {
       return null;
@@ -51,39 +64,16 @@
     return button;
   }
 
-  async function copyText(text: string): Promise<void> {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return;
-      } catch (_error) {
-        // The Clipboard API can be denied, for example by a page's
-        // Permissions-Policy. Copying a selection still works after a click.
-      }
-    }
-
-    const textArea = document.createElement("textarea");
-    textArea.value = text;
-    textArea.setAttribute("readonly", "");
-    textArea.style.position = "fixed";
-    textArea.style.opacity = "0";
-    document.body.appendChild(textArea);
-    textArea.select();
-    const copied = document.execCommand("copy");
-    textArea.remove();
-    if (!copied) {
-      throw new Error("Copy failed");
-    }
-  }
-
   const rawJson = getJsonCandidate();
   if (rawJson === null) {
     return;
   }
 
   let parsedJson: JsonValue;
+  let tree: JsonTree;
   try {
     parsedJson = rendererApi.parse(rawJson);
+    tree = rendererApi.render(parsedJson);
   } catch (_error) {
     return;
   }
@@ -136,7 +126,6 @@
 
   const content = document.createElement("main");
   content.className = "jf-page-content";
-  const tree = rendererApi.render(parsedJson);
   const rawView = document.createElement("pre");
   rawView.className = "jf-page-raw";
   rawView.setAttribute("aria-label", "Raw JSON");
@@ -144,6 +133,14 @@
   content.append(tree.element, rawView);
 
   let viewMode: "tree" | "raw" = "tree";
+  let copyStatusTimer: number | undefined;
+
+  function resetCopyFeedback(): void {
+    window.clearTimeout(copyStatusTimer);
+    copyStatusTimer = undefined;
+    copyStatus.textContent = "";
+    copyButton.textContent = viewMode === "raw" ? "Copy raw" : "Copy formatted";
+  }
 
   function setViewMode(mode: "tree" | "raw"): void {
     viewMode = mode;
@@ -159,8 +156,7 @@
     rawModeButton.classList.toggle("is-active", showRaw);
     treeModeButton.setAttribute("aria-pressed", String(!showRaw));
     rawModeButton.setAttribute("aria-pressed", String(showRaw));
-    copyButton.textContent = showRaw ? "Copy raw" : "Copy formatted";
-    copyStatus.textContent = "";
+    resetCopyFeedback();
   }
 
   treeModeButton.addEventListener("click", () => setViewMode("tree"));
@@ -168,18 +164,35 @@
   collapseButton.addEventListener("click", () => tree.collapseAll());
   expandButton.addEventListener("click", () => tree.expandAll());
   copyButton.addEventListener("click", async () => {
+    window.clearTimeout(copyStatusTimer);
+    copyStatusTimer = undefined;
     try {
       const text = viewMode === "raw"
         ? (compactJson ??= JSON.stringify(parsedJson)) : JSON.stringify(parsedJson, null, 2);
-      await copyText(text);
+      await rendererApi.copyText(text);
       copyStatus.textContent = viewMode === "raw" ? "Raw JSON copied" : "Formatted JSON copied";
       copyButton.textContent = "Copied!";
-      window.setTimeout(() => {
-        copyStatus.textContent = "";
-        copyButton.textContent = viewMode === "raw" ? "Copy raw" : "Copy formatted";
-      }, 1600);
+      copyStatusTimer = window.setTimeout(resetCopyFeedback, 1600);
     } catch (_error) {
       copyStatus.textContent = "Could not copy";
+      copyButton.textContent = "Copy failed";
+      copyStatusTimer = window.setTimeout(resetCopyFeedback, 1800);
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+      const target = viewMode === "raw" ? rawView.firstElementChild : tree.element;
+      if (target instanceof HTMLElement) {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        target.focus({ preventScroll: true });
+        event.preventDefault();
+      }
     }
   });
 

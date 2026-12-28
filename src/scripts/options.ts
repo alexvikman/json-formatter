@@ -2,12 +2,13 @@
   "use strict";
 
   const themeApi = window.JsonFormatterTheme;
-  const connection = themeApi.connect(document.documentElement);
   const themeInputs = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[name="theme"]')
   );
   const status = document.getElementById("settings-status") as HTMLSpanElement;
   let statusTimer: number | undefined;
+  let savedPreference: ThemePreference = "system";
+  let saveSequence = 0;
 
   function selectPreference(preference: ThemePreference): void {
     themeInputs.forEach((input) => {
@@ -23,20 +24,41 @@
     }, 1800);
   }
 
-  connection.ready.then(selectPreference);
+  const connection = themeApi.connect(document.documentElement, {
+    onPreferenceChange(preference) {
+      savedPreference = preference;
+      selectPreference(preference);
+    }
+  });
+
+  connection.ready.then((preference) => {
+    if (saveSequence === 0) {
+      savedPreference = preference;
+      selectPreference(preference);
+    }
+  });
 
   themeInputs.forEach((input) => {
     input.addEventListener("change", async () => {
       if (!input.checked) {
         return;
       }
+      const sequence = ++saveSequence;
+      const previousPreference = savedPreference;
       const preference = input.value as ThemePreference;
       connection.apply(preference);
       try {
-        await themeApi.setPreference(preference);
-        showStatus("Theme saved");
+        const persisted = await themeApi.setPreference(preference);
+        if (sequence === saveSequence) {
+          savedPreference = persisted;
+          showStatus("Theme saved");
+        }
       } catch (_error) {
-        showStatus("Could not save theme");
+        if (sequence === saveSequence) {
+          connection.apply(previousPreference);
+          selectPreference(previousPreference);
+          showStatus("Could not save theme");
+        }
       }
     });
   });

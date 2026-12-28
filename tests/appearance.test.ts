@@ -115,6 +115,18 @@ export async function verifyAppearance(browser: Browser, extensionRoot: string):
       assert.equal(expected.icon.color, "rgb(255, 255, 255)");
       assert.equal(expected.header["background-color"], theme === "light" ? "rgb(255, 255, 255)" : "rgb(39, 40, 34)");
       assert.equal(expected.headerHeight, 88);
+      const preview = await options.evaluate(() => {
+        const box = document.querySelector<HTMLElement>(".theme-preview")!;
+        const key = box.querySelector<HTMLElement>(".jf-key")!;
+        return {
+          background: getComputedStyle(box).backgroundColor,
+          keyColor: getComputedStyle(key).color
+        };
+      });
+      assert.deepEqual(preview, theme === "light"
+        ? { background: "rgb(251, 251, 248)", keyColor: "rgb(196, 20, 75)" }
+        : { background: "rgb(30, 31, 28)", keyColor: "rgb(249, 38, 114)" },
+        `Settings preview must reflect the active ${theme} theme colors.`);
       for (const [name, page] of Object.entries(pages)) {
         assert.deepEqual(await readBrand(page), expected,
           `${name}: icon, typography, alignment and header colors must match Settings in ${theme} mode.`);
@@ -126,6 +138,30 @@ export async function verifyAppearance(browser: Browser, extensionRoot: string):
           });
         }
       }
+    }
+
+    await formatter.locator("#json-input").fill('{"ok":true}');
+    await formatter.locator("#format-button").click();
+    for (const [label, page, selector] of [
+      ["formatter", formatter, "#tree-mode-button"],
+      ["response", response, ".jf-page-mode-button.is-active"]
+    ] as const) {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      const button = page.locator(selector);
+      for (let step = 0; step < 20; step += 1) {
+        if (await button.evaluate((element) => document.activeElement === element)) {
+          break;
+        }
+        await page.keyboard.press("Tab");
+      }
+      assert.equal(await button.evaluate((element) => document.activeElement === element), true,
+        `${label}: active Tree button must be reachable via Tab.`);
+      const focusRing = await button.evaluate((element) => {
+        const styles = getComputedStyle(element);
+        return { style: styles.outlineStyle, width: parseFloat(styles.outlineWidth) };
+      });
+      assert.notEqual(focusRing.style, "none", `${label}: active Tree button must show a keyboard focus outline.`);
+      assert(focusRing.width >= 1, `${label}: active Tree button focus outline must have visible width.`);
     }
 
     for (const page of Object.values(pages)) {

@@ -79,6 +79,20 @@ export async function verifyLargeDocument(browser: Browser, extensionRoot: strin
     assert.equal(await page.locator(".is-collapsed").count(), records.length - 1);
 
     await page.locator("#collapse-button").click();
+    const collapsedAfterAll = await page.locator(".jf-render-chunk").evaluateAll((chunks) => chunks.map((chunk) => ({
+      height: parseFloat((chunk as HTMLElement).style.containIntrinsicBlockSize),
+      records: chunk.children.length
+    })));
+    assert(collapsedAfterAll.every((chunk) => chunk.height === chunk.records * 22),
+      "Collapse all must update layout chunk intrinsic heights.");
+    const rootToggle = page.locator(".jf-tree > .jf-container-node > .jf-container-line > .jf-toggle");
+    await rootToggle.click();
+    const heightsAfterRootExpand = await page.locator(".jf-render-chunk").evaluateAll((chunks) => chunks.map((chunk) => ({
+      height: parseFloat((chunk as HTMLElement).style.containIntrinsicBlockSize),
+      records: chunk.children.length
+    })));
+    assert(heightsAfterRootExpand.every((chunk) => chunk.height === chunk.records * 22),
+      "Expanding only the root after Collapse all must keep collapsed chunk heights.");
     await page.locator("#expand-button").click();
     assert.equal(await page.locator(".is-collapsed").count(), 0);
     assert.equal(await page.locator(".jf-line").count(), initialLines);
@@ -118,6 +132,21 @@ export async function verifyLargeDocument(browser: Browser, extensionRoot: strin
     await page.locator("#collapse-button").click();
     await page.locator("#expand-button").click();
     assert.equal(await copyWholeTree(), JSON.stringify(mixedRecords, null, 2));
+
+    // Deeply nested JSON must stay bounded so it cannot crash browser layout,
+    // while still preserving the full document on copy and in Raw view.
+    const depth = 3_000;
+    const deeplyNested = "[".repeat(depth) + "1" + "]".repeat(depth);
+    await page.locator("#edit-button").click();
+    await page.locator("#json-input").fill(deeplyNested);
+    await page.locator("#format-button").click();
+    assert.equal(await page.locator(".jf-container-node").count(), 129);
+    assert.equal(await page.locator(".is-collapsed").count(), 1);
+    await page.locator("#expand-button").click();
+    assert.equal(await page.locator(".jf-container-node").count(), 129);
+    assert.equal(await copyWholeTree(), JSON.stringify(JSON.parse(deeplyNested), null, 2));
+    await page.locator("#raw-mode-button").click();
+    assert.equal(await page.locator(".jf-raw-code").textContent(), deeplyNested);
     console.log("Large-document tests passed: offscreen copying/search, scrolling, collapsing, safe coloring and Raw reuse.");
   } finally {
     await page.close();

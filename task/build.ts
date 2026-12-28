@@ -149,7 +149,10 @@ async function copyStaticFiles(development: boolean): Promise<void> {
 
   const assetsDirectory = path.join(sourceRoot, "assets");
   if (await pathExists(assetsDirectory)) {
-    await cp(assetsDirectory, path.join(stageRoot, "assets"), { recursive: true });
+    await cp(assetsDirectory, path.join(stageRoot, "assets"), {
+      recursive: true,
+      filter: (sourcePath) => !path.basename(sourcePath).startsWith(".")
+    });
   }
 
   if (development) {
